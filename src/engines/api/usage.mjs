@@ -56,6 +56,11 @@ export function mergeUsage(left, right) {
     ...Object.fromEntries(FIELDS.map((field) => [field, sum(count(left[field]), count(right[field]))])) };
 }
 
+export function accumulateUsage(previous, usage) {
+  if (usage?.source !== 'api') return previous ?? null;
+  return mergeUsage(previous?.source === 'api' ? previous : null, usage);
+}
+
 export function requestComposition(session, prompt, historyText) {
   return { at: new Date().toISOString(), unit: 'characters', stable: session.instructions.length,
     history: session.messages.reduce((total, message) => total + message.content.length, 0),

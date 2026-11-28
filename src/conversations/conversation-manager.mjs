@@ -4,7 +4,7 @@ import { stripVoiceTags } from '../voice/speech-text.mjs';
 import { mediaGuide } from '../media/automatic-tools.mjs';
 import { toolInstructions } from '../tools/tool-catalog.mjs';
 import { completeToolCalls } from './tool-turns.mjs';
-import { mergeUsage } from '../engines/api/usage.mjs';
+import { mergeUsage, accumulateUsage } from '../engines/api/usage.mjs';
 
 const HANDOFF_PROMPT = `请为下一段会话写一份简短交接摘要。只保留：正在聊的话题、双方已经确认的事实、未完成事项、需要延续的情绪与称呼。不要复述系统提示，不要添加新事实。直接输出摘要。`;
 
@@ -43,7 +43,7 @@ export class ConversationManager {
       }
       await this.#setChat(key, { ...chat, sessionId: null, handoff, lastError: null,
         ...(summaryUsage ? { lastUsage: summaryUsage, lastUsageAt: new Date().toISOString(),
-          usageTotal: mergeUsage(chat?.usageTotal, summaryUsage) } : {}) });
+          usageTotal: accumulateUsage(chat?.usageTotal, summaryUsage) } : {}) });
       return { ok: true };
     });
   }
@@ -59,13 +59,13 @@ export class ConversationManager {
       if (result.ok) {
         if (result.usage) await this.#updateChat(key, (current) => ({ ...current, lastUsage: result.usage,
           lastUsageAt: new Date().toISOString(), lastContext: result.contextUsage,
-          usageTotal: mergeUsage(current.usageTotal, result.usage) }));
+          usageTotal: accumulateUsage(current.usageTotal, result.usage) }));
         return result;
       }
       let summaryUsage;
       const handoff = await summarizeSession(chat, prior, (usage) => { summaryUsage = usage; });
       await this.#updateChat(key, (current) => ({ ...current, sessionId: null, handoff,
-        lastUsage: summaryUsage, lastUsageAt: new Date().toISOString(), usageTotal: mergeUsage(current.usageTotal, summaryUsage) }));
+        lastUsage: summaryUsage, lastUsageAt: new Date().toISOString(), usageTotal: accumulateUsage(current.usageTotal, summaryUsage) }));
       return { ok: true, mode: 'handoff' };
     });
   }
@@ -108,7 +108,7 @@ export class ConversationManager {
         dynamicTokens: estimateTokens(dynamicExample) },
       tools: tools.map((item) => ({ name: item.name, connectionName: item.connectionName || '' })),
       localUsage: Object.entries(chats).filter(([key]) => key.startsWith(`${botId}:`))
-        .reduce((total, [, item]) => mergeUsage(total, item.usageTotal), null),
+        .reduce((total, [, item]) => accumulateUsage(total, item.usageTotal), null),
       lastChat: chat ? { lastMessageAt: chat.lastMessageAt, messageCount: chat.messageCount,
         lastUsage: chat.lastUsage, lastUsageAt: chat.lastUsageAt, lastContext: chat.lastContext, lastError: chat.lastError } : null,
       nativeLayer: nativeLayer(runtime.connection?.kind ?? runtime.settings.engine, runtime.settings.runtimeMode),
@@ -156,7 +156,7 @@ export class ConversationManager {
         lastMessageAt: new Date().toISOString(), messageCount: (current?.messageCount ?? 0) + 1,
         recentStickerIds: result.sticker?.id ? [result.sticker.id, ...(current?.recentStickerIds ?? []).filter((id) => id !== result.sticker.id)].slice(0, 6) : (current?.recentStickerIds ?? []),
         lastUsage: result.usage ?? null, lastUsageAt: new Date().toISOString(), lastContext: result.contextUsage ?? null, lastError: null,
-        usageTotal: result.usage?.source === 'api' ? mergeUsage(current?.usageTotal, result.usage) : current?.usageTotal,
+        usageTotal: accumulateUsage(current?.usageTotal, result.usage),
       };
       await this.#setChat(key, chat);
       await this.stateFile.update((state = { chats: {} }) => ({

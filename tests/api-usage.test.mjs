@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { apiUsage, usageMeter, mergeUsage } from '../src/engines/api/usage.mjs';
+import { apiUsage, usageMeter, mergeUsage, accumulateUsage } from '../src/engines/api/usage.mjs';
 import { HttpChatEngine } from '../src/engines/api/http-chat-engine.mjs';
 
 test('OpenAI caching and reasoning remain subsets of the authoritative input/output total', () => {
@@ -30,6 +30,7 @@ test('missing usage is explicit and summary requests are counted separately', ()
   assert.equal(usage.summaryRequests, 1); assert.equal(usage.partial, true);
   assert.equal(usage.cachedInputTokens, null);
   assert.equal(mergeUsage(usage, usage).totalTokens, 20);
+  assert.deepEqual(accumulateUsage(usage, { total: { totalTokens: 1000 } }), usage);
 });
 
 test('the normal API entry point returns usage and the actual request composition', async () => {
