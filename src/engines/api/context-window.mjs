@@ -22,7 +22,8 @@ function legacyDialogue(text, role) {
 
 export async function prepareContext({ session, prompt, instructions, options = {}, summarize, checkpoint, force = false }) {
   const configured = Number(options.contextBudgetTokens);
-  const budget = Number.isFinite(configured) && configured > 0 ? Math.min(configured, DEFAULT_BUDGET) : DEFAULT_BUDGET;
+  const defaultBudget = Math.max(DEFAULT_BUDGET, contextSize(instructions) + OUTPUT_RESERVE + 24_000);
+  const budget = Math.min(128_000, Number.isFinite(configured) && configured > 0 ? configured : defaultBudget);
   const allowance = budget - OUTPUT_RESERVE;
   const fixed = contextSize(instructions) + contextSize(prompt);
   if (fixed >= allowance) throw new Error('本轮设定、记忆或消息过长，请缩短后重试；聊天记录已保留。');

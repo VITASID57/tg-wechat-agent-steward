@@ -68,6 +68,13 @@ test('handoff summaries survive later API turns and legacy session restoration',
   assert.ok(!JSON.stringify(requests[2]).includes('old memory'));
 });
 
+test('large existing personas have room for history without being silently truncated', async () => {
+  const { requests, run } = fixture();
+  const instructions = 'persona'.repeat(10_000);
+  await run({ instructions });
+  assert.equal(requests[0].messages[0].content, instructions);
+});
+
 test('automatic compaction checkpoints bounded batches, keeps raw archive, and survives reopening', async () => {
   const { sessions, requests, run } = fixture('openai-compatible', (body) =>
     body.messages[0].content.startsWith('整理聊天') ? 'summary of older dialogue' : 'reply');
