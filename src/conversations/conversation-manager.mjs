@@ -261,7 +261,7 @@ async function summarizeSession(chat, { engine, settings }, onUsage) {
   try {
     const result = await engine.complete({
       sessionId: chat.sessionId, prompt: HANDOFF_PROMPT, settings,
-      instructions: '你正在整理本会话的交接摘要。不要执行工具。', requestKey: `handoff:${chat.sessionId}`,
+      instructions: '你正在整理本会话的交接摘要。不要执行工具。', requestKey: `handoff:${chat.sessionId}`, usageStage: 'summary',
     });
     onUsage?.(result.usage);
     if (result.text?.trim()) return result.text;

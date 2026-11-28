@@ -35,7 +35,7 @@ export class HttpChatEngine {
       supportsManualModel: false, source, liveError, catalogNote };
   }
 
-  async complete({ sessionId, prompt, settings, instructions, historyText, historySummary }) {
+  async complete({ sessionId, prompt, settings, instructions, historyText, historySummary, usageStage = 'reply' }) {
     let id = sessionId; let session = id ? await this.sessions.get(id) : null;
     if (!session || session.connectionId !== this.connection.id) {
       id = await this.sessions.create(this.connection.id, instructions, historySummary);
@@ -48,12 +48,12 @@ export class HttpChatEngine {
       const prepare = (force) => this.#context(id, session, prompt, instructions, settings, controller.signal, force, meter);
       let requestSession = await prepare(false);
       let text;
-      try { text = await this.#request({ prompt, settings, session: requestSession, signal: controller.signal, meter }); }
+      try { text = await this.#request({ prompt, settings, session: requestSession, signal: controller.signal, meter, stage: usageStage }); }
       catch (error) {
         if (!contextOverflow(error) || !requestSession.messages.length) throw error;
         session = await this.sessions.get(id);
         requestSession = await prepare(true);
-        text = await this.#request({ prompt, settings, session: requestSession, signal: controller.signal, meter });
+        text = await this.#request({ prompt, settings, session: requestSession, signal: controller.signal, meter, stage: usageStage });
       }
       await this.sessions.append(id, { role: 'user', content: prompt, ...(historyText !== undefined ? { historyText } : {}) },
         { role: 'assistant', content: text.text });

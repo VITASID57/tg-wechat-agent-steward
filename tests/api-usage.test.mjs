@@ -43,4 +43,8 @@ test('the normal API entry point returns usage and the actual request compositio
   assert.equal(result.usage.totalTokens, 110);
   assert.equal(result.contextUsage.current, 5);
   assert.equal(result.contextUsage.attachments, 9);
+  const summary = await engine.complete({ sessionId: result.sessionId, prompt: 'summarize', instructions: 'summary',
+    settings: { model: 'fixture' }, usageStage: 'summary' });
+  assert.equal(summary.usage.summaryRequests, 1);
+  assert.equal(summary.usage.requests, 1);
 });
