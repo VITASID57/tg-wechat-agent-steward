@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ApiSessionStore } from '../src/engines/api/session-store.mjs';
 import { HttpChatEngine } from '../src/engines/api/http-chat-engine.mjs';
-import { contextSize } from '../src/engines/api/context-window.mjs';
+import { contextSize, historyMessages } from '../src/engines/api/context-window.mjs';
 
 function fixture(kind = 'openai-compatible', respond = () => 'reply') {
   let value = { sessions: {} };
@@ -24,6 +24,12 @@ function fixture(kind = 'openai-compatible', respond = () => 'reply') {
   const run = (extra) => engine.complete({ prompt: 'current', instructions: 'persona', settings: { model: 'fixture' }, ...extra });
   return { sessions, requests, engine, run };
 }
+
+test('legacy sticker-only turns replay their dialogue without the old candidate list', () => {
+  const messages = [{ role: 'user', content: '\n\n[可选表情]\ncandidates\n\n【对方的消息】\nhello' }];
+  assert.deepEqual(historyMessages({ messages }), [{ role: 'user', content: 'hello' }]);
+  assert.ok(messages[0].content.includes('candidates'));
+});
 
 for (const kind of ['openai-compatible', 'vertex-ai']) {
   test(kind + ' sends current memory once and restores legacy conversations without replaying old memory', async () => {

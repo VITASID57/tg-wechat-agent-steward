@@ -14,7 +14,7 @@ export function historyMessages(session) {
 }
 
 function legacyDialogue(text, role) {
-  if (role !== 'user' || !/^【(?:外置记忆提供的相关上下文|上一会话交接|对方的消息)】\n/u.test(text)) return text;
+  if (role !== 'user' || !/^(?:【(?:外置记忆提供的相关上下文|上一会话交接|对方的消息)】\n|\n\n\[可选表情\]\n)/u.test(text)) return text;
   const marker = '【对方的消息】\n';
   const at = text.lastIndexOf(marker);
   return at < 0 ? text : text.slice(at + marker.length);
