@@ -262,6 +262,9 @@ input[type="file"]::file-selector-button { min-height:32px; margin-right:10px; p
 .bot-detail-facts small { color:var(--muted); font-size:.74rem; }
 .bot-detail-facts strong { margin-top:7px; font-size:.9rem; }
 .detail-section { margin-top:20px; padding-top:18px; border-top:1px solid var(--line); }
+.api-usage-grid { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 16px; }
+.api-usage-grid dt { color:var(--muted); overflow-wrap:anywhere; }
+.api-usage-grid dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
 .section-title { align-items:flex-end; margin-bottom:14px; }
 .section-title h3,.section-title p { margin-bottom:0; }
 .feature-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }

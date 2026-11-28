@@ -82,11 +82,13 @@ test('automatic compaction checkpoints bounded batches, keeps raw archive, and s
   for (let n = 0; n < 30; n++) await sessions.append(id,
     { role: 'user', content: '中'.repeat(1000) + n, historyText: '中'.repeat(1000) + n },
     { role: 'assistant', content: 'reply' + n });
-  await run({ sessionId: id });
+  const result = await run({ sessionId: id });
   const saved = await sessions.get(id);
   assert.equal(saved.messages.length, 62);
   assert.ok(saved.contextStart > 0);
   assert.ok(requests.length > 2);
+  assert.equal(result.usage.summaryRequests, requests.length - 1);
+  assert.equal(result.usage.requests, requests.length);
   for (const request of requests) {
     assert.ok(contextSize(JSON.stringify(request)) < 48_000 - 8192);
   }

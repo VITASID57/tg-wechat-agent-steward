@@ -1,5 +1,6 @@
 import { vertexCapabilities, vertexModelTarget } from './vertex-models.mjs';
 import { prepareContext, contextOverflow } from './context-window.mjs';
+import { apiUsage, usageMeter, requestComposition } from './usage.mjs';
 
 const TIMEOUT_MS = 5 * 60_000;
 
@@ -42,20 +43,21 @@ export class HttpChatEngine {
     }
     if (this.active.has(id)) throw new Error('这个会话仍在回复或整理中');
     const controller = new AbortController(); this.active.set(id, controller);
+    const meter = usageMeter();
     try {
-      const prepare = (force) => this.#context(id, session, prompt, instructions, settings, controller.signal, force);
+      const prepare = (force) => this.#context(id, session, prompt, instructions, settings, controller.signal, force, meter);
       let requestSession = await prepare(false);
       let text;
-      try { text = await this.#request({ prompt, settings, session: requestSession, signal: controller.signal }); }
+      try { text = await this.#request({ prompt, settings, session: requestSession, signal: controller.signal, meter }); }
       catch (error) {
         if (!contextOverflow(error) || !requestSession.messages.length) throw error;
         session = await this.sessions.get(id);
         requestSession = await prepare(true);
-        text = await this.#request({ prompt, settings, session: requestSession, signal: controller.signal });
+        text = await this.#request({ prompt, settings, session: requestSession, signal: controller.signal, meter });
       }
       await this.sessions.append(id, { role: 'user', content: prompt, ...(historyText !== undefined ? { historyText } : {}) },
-        { role: 'assistant', content: text });
-      return { text, sessionId: id, usage: null };
+        { role: 'assistant', content: text.text });
+      return { text: text.text, sessionId: id, usage: meter.result(), contextUsage: requestComposition(requestSession, prompt, historyText) };
     } finally { this.active.delete(id); }
   }
 
@@ -65,19 +67,20 @@ export class HttpChatEngine {
     if (this.active.has(id)) throw new Error('这个会话仍在回复或整理中');
     const controller = new AbortController();
     this.active.set(id, controller);
+    const meter = usageMeter();
     try {
-      await this.#context(id, session, '', session.instructions, settings, controller.signal, true);
-      return { ok: true };
+      const context = await this.#context(id, session, '', session.instructions, settings, controller.signal, true, meter);
+      return { ok: true, usage: meter.result(), contextUsage: requestComposition(context, '') };
     } finally { this.active.delete(id); }
   }
 
-  #context(id, session, prompt, instructions, settings, signal, force) {
+  #context(id, session, prompt, instructions, settings, signal, force, meter) {
     return prepareContext({
       session, prompt, instructions: instructions ?? session.instructions, options: this.connection.options, force,
       checkpoint: (value) => this.sessions.checkpoint(id, value),
-      summarize: ({ prompt, instructions }) => this.#request({
-        prompt, settings, session: { instructions, messages: [] }, signal,
-      }),
+      summarize: async ({ prompt, instructions }) => (await this.#request({
+        prompt, settings, session: { instructions, messages: [] }, signal, meter, stage: 'summary',
+      })).text,
     });
   }
   async stop(sessionId) {
@@ -87,13 +90,18 @@ export class HttpChatEngine {
   }
   async usage() { return { rateLimits: null, accountUsage: null, note: '这个 API 连接没有提供统一的账户额度接口。' }; }
 
-  async #request({ prompt, settings, session, signal }) {
+  async #request({ prompt, settings, session, signal, meter, stage = 'reply' }) {
     if (!this.connection.baseUrl) throw new Error('API 连接还没有填写地址');
     if (!this.secret) throw new Error('API 连接还没有保存密钥');
     if (!settings.model) throw new Error('API 连接需要指定模型');
-    if (this.connection.kind === 'vertex-ai') return this.#vertex(prompt, settings, session, signal);
-    if (this.connection.kind === 'anthropic-compatible') return this.#anthropic(prompt, settings, session, signal);
-    return this.#openAi(prompt, settings, session, signal);
+    try {
+      let result;
+      if (this.connection.kind === 'vertex-ai') result = await this.#vertex(prompt, settings, session, signal);
+      else if (this.connection.kind === 'anthropic-compatible') result = await this.#anthropic(prompt, settings, session, signal);
+      else result = await this.#openAi(prompt, settings, session, signal);
+      meter?.record(result.usage, stage);
+      return result;
+    } catch (error) { meter?.record(null, stage); throw error; }
   }
 
   async #openAi(prompt, settings, session, signal) {
@@ -108,7 +116,7 @@ export class HttpChatEngine {
     }, signal);
     const text = style === 'responses' ? responseText(data) : data?.choices?.[0]?.message?.content;
     if (typeof text !== 'string' || !text.trim()) throw new Error('API 没有返回可用文字');
-    return text.trim();
+    return { text: text.trim(), usage: apiUsage(data, this.connection.kind) };
   }
 
   async #anthropic(prompt, settings, session, signal) {
@@ -119,7 +127,7 @@ export class HttpChatEngine {
     }, signal);
     const text = Array.isArray(data?.content) ? data.content.filter((part) => part?.type === 'text').map((part) => part.text).join('') : '';
     if (!text.trim()) throw new Error('Anthropic 兼容 API 没有返回可用文字');
-    return text.trim();
+    return { text: text.trim(), usage: apiUsage(data, this.connection.kind) };
   }
 
   async #vertex(prompt, settings, session, signal) {
@@ -135,7 +143,7 @@ export class HttpChatEngine {
       if (error.httpStatus === 429) throw new Error('Vertex AI HTTP 429：当前模型容量不足或请求触及限流，请稍后再试。');
       throw error;
     });
-    return vertexReplyText(data);
+    return { text: vertexReplyText(data), usage: apiUsage(data, this.connection.kind) };
   }
 
   async #liveModels(purpose) {

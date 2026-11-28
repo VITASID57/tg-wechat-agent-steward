@@ -30,8 +30,9 @@ test('enabled MCP tools complete a model tool-request loop before the Telegram r
     stateFile: new MemoryFile({ chats: {} }), engines: { async forConnection() { return engine; } }, toolBroker });
   const result = await manager.reply('42', '天气如何', { botId: 'bot' });
   const catalog = JSON.parse(calls[0].instructions.split('\n').find((line) => line.startsWith('[{"name"')));
-  assert.equal(catalog.at(-1).name, 'weather');
-  assert.equal(catalog.length, 36);
+  assert.equal(catalog.at(-2).name, 'weather');
+  assert.equal(catalog.at(-1).name, 'steward_tool_details');
+  assert.equal(catalog.length, 37);
   assert.equal(result.text, '杭州今天晴。');
   assert.match(calls[1].prompt, /temperature/);
   assert.deepEqual(result.images, images);

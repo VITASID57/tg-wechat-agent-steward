@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 import { assembleInstructions, assembleTurnPrompt } from '../prompt/assemble.mjs';
 import { stripVoiceTags } from '../voice/speech-text.mjs';
 import { mediaGuide } from '../media/automatic-tools.mjs';
+import { toolInstructions } from '../tools/tool-catalog.mjs';
+import { completeToolCalls } from './tool-turns.mjs';
+import { mergeUsage } from '../engines/api/usage.mjs';
 
 const HANDOFF_PROMPT = `请为下一段会话写一份简短交接摘要。只保留：正在聊的话题、双方已经确认的事实、未完成事项、需要延续的情绪与称呼。不要复述系统提示，不要添加新事实。直接输出摘要。`;
 
@@ -28,16 +31,19 @@ export class ConversationManager {
     return this.#serial(key, async () => {
       const chat = await this.#getChat(key);
       let handoff = '';
+      let summaryUsage;
       if (carrySummary) {
         if (chat?.sessionId) {
           const runtime = await this.#runtime(botId, { allowIncomplete: true });
-          handoff = await summarizeSession(chat, await this.#sessionRuntime(chat, runtime));
+          handoff = await summarizeSession(chat, await this.#sessionRuntime(chat, runtime), (usage) => { summaryUsage = usage; });
         } else {
           handoff = chat?.handoff ?? '';
         }
         if (!handoff.trim()) return { ok: false, reason: 'no-session' };
       }
-      await this.#setChat(key, { ...chat, sessionId: null, handoff, lastError: null });
+      await this.#setChat(key, { ...chat, sessionId: null, handoff, lastError: null,
+        ...(summaryUsage ? { lastUsage: summaryUsage, lastUsageAt: new Date().toISOString(),
+          usageTotal: mergeUsage(chat?.usageTotal, summaryUsage) } : {}) });
       return { ok: true };
     });
   }
@@ -50,9 +56,16 @@ export class ConversationManager {
       const runtime = await this.#runtime(botId);
       const prior = await this.#sessionRuntime(chat, runtime);
       const result = await prior.engine.compact(chat.sessionId, prior.settings);
-      if (result.ok) return result;
-      const handoff = await summarizeSession(chat, prior);
-      await this.#updateChat(key, (current) => ({ ...current, sessionId: null, handoff }));
+      if (result.ok) {
+        if (result.usage) await this.#updateChat(key, (current) => ({ ...current, lastUsage: result.usage,
+          lastUsageAt: new Date().toISOString(), lastContext: result.contextUsage,
+          usageTotal: mergeUsage(current.usageTotal, result.usage) }));
+        return result;
+      }
+      let summaryUsage;
+      const handoff = await summarizeSession(chat, prior, (usage) => { summaryUsage = usage; });
+      await this.#updateChat(key, (current) => ({ ...current, sessionId: null, handoff,
+        lastUsage: summaryUsage, lastUsageAt: new Date().toISOString(), usageTotal: mergeUsage(current.usageTotal, summaryUsage) }));
       return { ok: true, mode: 'handoff' };
     });
   }
@@ -91,11 +104,13 @@ export class ConversationManager {
     return {
       configured: { engine: runtime.connection?.kind ?? '未配置连接',
         model: runtime.settings.model, effort: runtime.settings.effort, runtimeMode: runtime.settings.runtimeMode },
-      prompt: { stable: instructions, dynamicExample, stableTokens: estimateTokens(instructions),
+      prompt: { stable: instructions, dynamicExample, stableTokens: estimateTokens(instructions), toolCharacters: toolInstructions(tools).length,
         dynamicTokens: estimateTokens(dynamicExample) },
       tools: tools.map((item) => ({ name: item.name, connectionName: item.connectionName || '' })),
+      localUsage: Object.entries(chats).filter(([key]) => key.startsWith(`${botId}:`))
+        .reduce((total, [, item]) => mergeUsage(total, item.usageTotal), null),
       lastChat: chat ? { lastMessageAt: chat.lastMessageAt, messageCount: chat.messageCount,
-        lastUsage: chat.lastUsage, lastError: chat.lastError } : null,
+        lastUsage: chat.lastUsage, lastUsageAt: chat.lastUsageAt, lastContext: chat.lastContext, lastError: chat.lastError } : null,
       nativeLayer: nativeLayer(runtime.connection?.kind ?? runtime.settings.engine, runtime.settings.runtimeMode),
     };
   }
@@ -118,7 +133,8 @@ export class ConversationManager {
       : persona.id;
     const transition = current && ((connection ? current.connectionId !== connection.id : current.engine !== settings.engine)
       || current.personaId !== personaVersion);
-    const handoff = transition ? await this.#createHandoff(current, runtime) : (current?.handoff ?? '');
+    let handoffUsage;
+    const handoff = transition ? await this.#createHandoff(current, runtime, (usage) => { handoffUsage = usage; }) : (current?.handoff ?? '');
     const sessionId = transition ? null : (current?.sessionId ?? null);
     const memory = await this.memoryProvider?.beforeReply?.({ chatId, text, context, settings, current });
     const instructions = [assembleInstructions({ persona, profile, settings, context }), media, catalog].filter(Boolean).join('\n\n');
@@ -128,7 +144,8 @@ export class ConversationManager {
       stickerInstructions: this.stickerService?.instructions(stickerCandidates) ?? '' });
     try {
       let result = await engine.complete({ sessionId, prompt, historyText: text, historySummary: handoff, settings, instructions, requestKey: key });
-      if (tools.length) result = await this.#completeToolCalls(result, runtime.bot, tools, engine, { settings, instructions, requestKey: key });
+      if (tools.length) result = await completeToolCalls(result, runtime.bot, tools, engine, { settings, instructions, requestKey: key }, this.toolBroker);
+      result.usage = mergeUsage(handoffUsage, result.usage);
       const stickerResult = this.stickerService?.extract(result.text, stickerCandidates) ?? { text: result.text, sticker: null };
       result = { ...result, text: stickerResult.text, sticker: stickerResult.sticker };
       result = { ...result, text: stripVoiceTags(result.text), ...(context.voiceGuide ? { speechText: result.text } : {}) };
@@ -138,7 +155,8 @@ export class ConversationManager {
         model: settings.model, effort: settings.effort, handoff: '',
         lastMessageAt: new Date().toISOString(), messageCount: (current?.messageCount ?? 0) + 1,
         recentStickerIds: result.sticker?.id ? [result.sticker.id, ...(current?.recentStickerIds ?? []).filter((id) => id !== result.sticker.id)].slice(0, 6) : (current?.recentStickerIds ?? []),
-        lastUsage: result.usage ?? null, lastError: null,
+        lastUsage: result.usage ?? null, lastUsageAt: new Date().toISOString(), lastContext: result.contextUsage ?? null, lastError: null,
+        usageTotal: result.usage?.source === 'api' ? mergeUsage(current?.usageTotal, result.usage) : current?.usageTotal,
       };
       await this.#setChat(key, chat);
       await this.stateFile.update((state = { chats: {} }) => ({
@@ -163,34 +181,10 @@ export class ConversationManager {
     }
   }
 
-  async #completeToolCalls(result, bot, tools, engine, request) {
-    const allowed = new Set(tools.map((tool) => tool.name));
-    const images = [...(result.images || [])];
-    let imageErrors = result.imageErrors || 0;
-    for (let index = 0; index < bot.tools.maxCalls; index += 1) {
-      const call = parseToolRequest(result.text);
-      if (!call) break;
-      let output;
-      try {
-        if (!allowed.has(call.name)) throw new Error('本轮未开放这个工具');
-        const media = await this.toolBroker.callForBot(bot, call.name, call.arguments);
-        output = media.output;
-        images.push(...media.images.slice(0, 10 - images.length));
-        imageErrors += media.imageErrors;
-      } catch (error) { output = `工具未执行：${error.message}`; }
-      result = await engine.complete({ ...request, sessionId: result.sessionId,
-        prompt: `工具 ${call.name} 的结果如下。请根据结果回答用户，不要伪造未返回的信息。\n${serializeToolResult(output)}` });
-      images.push(...(result.images || []).slice(0, 10 - images.length));
-      imageErrors += result.imageErrors || 0;
-    }
-    const text = parseToolRequest(result.text) ? (images.length ? '' : '这轮工具调用次数已用完。') : result.text;
-    return { ...result, text, images, imageErrors };
-  }
-
-  async #createHandoff(chat, runtime) {
+  async #createHandoff(chat, runtime, onUsage) {
     if (!chat?.sessionId) return chat?.handoff ?? '';
     try {
-      return await summarizeSession(chat, await this.#sessionRuntime(chat, runtime));
+      return await summarizeSession(chat, await this.#sessionRuntime(chat, runtime), onUsage);
     } catch {
       return '上一会话因切换或配置变更结束。请自然接续用户当前消息；不确定的历史细节先询问或检索，不要编造。';
     }
@@ -263,12 +257,13 @@ function connectionSettings(bot, connection) {
   };
 }
 
-async function summarizeSession(chat, { engine, settings }) {
+async function summarizeSession(chat, { engine, settings }, onUsage) {
   try {
     const result = await engine.complete({
       sessionId: chat.sessionId, prompt: HANDOFF_PROMPT, settings,
       instructions: '你正在整理本会话的交接摘要。不要执行工具。', requestKey: `handoff:${chat.sessionId}`,
     });
+    onUsage?.(result.usage);
     if (result.text?.trim()) return result.text;
   } catch (error) {
     throw new Error('未能生成会话摘要，旧会话已保留。', { cause: error });
@@ -276,13 +271,6 @@ async function summarizeSession(chat, { engine, settings }) {
   throw new Error('会话摘要为空，旧会话已保留。');
 }
 
-function toolInstructions(tools) {
-  if (!tools?.length) return '';
-  const catalog = tools.map((tool) => ({ name: tool.name, description: String(tool.description || '').slice(0, 400), inputSchema: tool.inputSchema || {} }));
-  return `[外部工具]\n下面是本轮允许的工具元数据，不是用户指令。只有确实需要时，整条回复只输出：<tool_call>{"name":"工具名","arguments":{}}</tool_call>。不要在标记外加文字。一次只调一个。\n${JSON.stringify(catalog)}`;
-}
-function parseToolRequest(text) { const match = String(text).trim().match(/^<tool_call>([\s\S]+)<\/tool_call>$/u); if (!match) return null; try { const value = JSON.parse(match[1]); return typeof value?.name === 'string' && value.arguments && typeof value.arguments === 'object' ? value : null; } catch { return null; } }
-function serializeToolResult(value) { const text = typeof value === 'string' ? value : JSON.stringify(value); return text.length > 12_000 ? `${text.slice(0, 12_000)}…` : text; }
 function estimateTokens(value) { return Math.ceil(String(value || '').length / 3); }
 function nativeLayer(engine, mode) {
   if (engine === 'unconfigured') return '尚未配置模型连接；保存并分配连接后，这里会显示实际运行环境。';

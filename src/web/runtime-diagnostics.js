@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { $ } from './dom.js';
 import { runtimeVisibility } from './runtime-visibility.js';
+import { renderApiUsage } from './api-usage.js';
 
 const CLI_KINDS = new Set(['codex', 'claude', 'grok-build']);
 
@@ -47,8 +48,9 @@ function renderDiagnostics(host, data) {
   overview.append(
     metric('运行方式', data.configured.runtimeMode === 'agent' ? '完整 Agent' : '纯聊天'),
     metric('当前模型', `${data.configured.engine} · ${data.configured.model || '后端默认'}`),
-    metric('管家稳定注入', `约 ${data.prompt.stableTokens} tokens`),
-    metric('每轮动态骨架', `约 ${data.prompt.dynamicTokens} tokens`),
+    metric('稳定注入（估算）', `约 ${data.prompt.stableTokens} tokens`),
+    metric('动态骨架（估算）', `约 ${data.prompt.dynamicTokens} tokens`),
+    metric('其中工具菜单', `${(data.prompt.toolCharacters ?? 0).toLocaleString()} 字符`),
   );
   const layer = document.createElement('p'); layer.className = 'native-layer-note'; layer.textContent = data.nativeLayer;
   host.append(overview, layer);
@@ -65,7 +67,8 @@ function renderDiagnostics(host, data) {
     tools.append(list);
   } else tools.append(message('没有放行管家 MCP 工具。'));
   host.append(tools);
-  host.append(usageDashboard(data.lastChat, data.usage));
+  if (CLI_KINDS.has(data.configured.engine)) host.append(usageDashboard(data.lastChat, data.usage));
+  else host.append(renderApiUsage(data.lastChat, data.localUsage));
 }
 
 function usageDashboard(lastChat, accountUsage) {
