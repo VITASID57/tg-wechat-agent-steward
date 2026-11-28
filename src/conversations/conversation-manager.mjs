@@ -123,11 +123,11 @@ export class ConversationManager {
     const memory = await this.memoryProvider?.beforeReply?.({ chatId, text, context, settings, current });
     const instructions = [assembleInstructions({ persona, profile, settings, context }), media, catalog].filter(Boolean).join('\n\n');
     const stickerCandidates = await this.stickerService?.candidates(runtime.bot, text, current).catch(() => []) ?? [];
-    const prompt = assembleTurnPrompt({ message: text, handoff, memory: memory?.text ?? '',
-      stickerInstructions: this.stickerService?.instructions(stickerCandidates) ?? '' });
     const engine = connection ? await this.engines.forConnection(connection) : this.engines.get(settings.engine);
+    const prompt = assembleTurnPrompt({ message: text, handoff: engine.transientContext ? '' : handoff, memory: memory?.text ?? '',
+      stickerInstructions: this.stickerService?.instructions(stickerCandidates) ?? '' });
     try {
-      let result = await engine.complete({ sessionId, prompt, historyText: text, settings, instructions, requestKey: key });
+      let result = await engine.complete({ sessionId, prompt, historyText: text, historySummary: handoff, settings, instructions, requestKey: key });
       if (tools.length) result = await this.#completeToolCalls(result, runtime.bot, tools, engine, { settings, instructions, requestKey: key });
       const stickerResult = this.stickerService?.extract(result.text, stickerCandidates) ?? { text: result.text, sticker: null };
       result = { ...result, text: stickerResult.text, sticker: stickerResult.sticker };

@@ -3,10 +3,11 @@ import { randomUUID } from 'node:crypto';
 export class ApiSessionStore {
   constructor(file) { this.file = file; }
   async get(id) { return (await this.file.read()).sessions?.[id] ?? null; }
-  async create(connectionId, instructions) {
+  async create(connectionId, instructions, contextSummary = '') {
     const id = randomUUID();
     await this.file.update((state = { sessions: {} }) => ({ ...state, sessions: { ...(state.sessions ?? {}),
-      [id]: { connectionId, instructions, messages: [], createdAt: new Date().toISOString() } } }));
+      [id]: { connectionId, instructions, messages: [], ...(contextSummary ? { contextSummary } : {}),
+        createdAt: new Date().toISOString() } } }));
     return id;
   }
   async append(id, ...messages) {

@@ -28,7 +28,7 @@ export async function prepareContext({ session, prompt, instructions, options = 
   if (fixed >= allowance) throw new Error('本轮设定、记忆或消息过长，请缩短后重试；聊天记录已保留。');
   const all = historyMessages(session);
   let start = session.contextStart ?? 0;
-  let summary = session.contextSummary ?? '';
+  let summary = session.contextSummary ?? legacyHandoff(session);
   const size = (messages) => messages.reduce((total, message) => total + contextSize(message.content), 0);
   const remaining = () => all.slice(start);
   const overBudget = () => fixed + contextSize(summary) + size(remaining()) > allowance;
@@ -55,6 +55,7 @@ export async function prepareContext({ session, prompt, instructions, options = 
     summary = text;
     force = false;
   }
+  if (overBudget()) throw new Error('会话摘要和本轮上下文超过预算；原文已保留，请缩短设定或消息。');
   return {
     ...session,
     instructions,
@@ -64,6 +65,15 @@ export async function prepareContext({ session, prompt, instructions, options = 
       ...all.slice(start),
     ],
   };
+}
+
+function legacyHandoff(session) {
+  const first = session.messages[0]?.content || '';
+  const prefix = '【上一会话交接】\n';
+  if (!first.startsWith(prefix)) return '';
+  const ends = ['\n\n【外置记忆提供的相关上下文】\n', '\n\n[可选表情]\n', '\n\n【对方的消息】\n']
+    .map((marker) => first.indexOf(marker, prefix.length)).filter((at) => at >= 0);
+  return ends.length ? first.slice(prefix.length, Math.min(...ends)) : '';
 }
 
 async function summarizeHistory(messages, previousSummary, allowance, summarize) {

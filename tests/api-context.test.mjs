@@ -55,6 +55,19 @@ test('explicit dialogue metadata preserves quoted prompt markers', async () => {
   assert.equal(requests[1].messages[1].content, quote);
 });
 
+test('handoff summaries survive later API turns and legacy session restoration', async () => {
+  const { sessions, run, requests } = fixture();
+  const first = await run({ historySummary: 'retained handoff', historyText: 'hello' });
+  await run({ sessionId: first.sessionId });
+  assert.ok(JSON.stringify(requests[1]).includes('retained handoff'));
+  const legacy = await sessions.create('test', 'persona');
+  await sessions.append(legacy, { role: 'user', content: '【上一会话交接】\nlegacy handoff\n\n【外置记忆提供的相关上下文】\nold memory\n\n【对方的消息】\nhello' },
+    { role: 'assistant', content: 'reply' });
+  await run({ sessionId: legacy });
+  assert.ok(JSON.stringify(requests[2]).includes('legacy handoff'));
+  assert.ok(!JSON.stringify(requests[2]).includes('old memory'));
+});
+
 test('automatic compaction checkpoints bounded batches, keeps raw archive, and survives reopening', async () => {
   const { sessions, requests, run } = fixture('openai-compatible', (body) =>
     body.messages[0].content.startsWith('整理聊天') ? 'summary of older dialogue' : 'reply');

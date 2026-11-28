@@ -4,6 +4,7 @@ import { prepareContext, contextOverflow } from './context-window.mjs';
 const TIMEOUT_MS = 5 * 60_000;
 
 export class HttpChatEngine {
+  transientContext = true;
   constructor({ connection, secret, sessions, fetchImpl = fetch }) {
     this.id = connection.kind;
     this.connection = connection;
@@ -33,10 +34,10 @@ export class HttpChatEngine {
       supportsManualModel: false, source, liveError, catalogNote };
   }
 
-  async complete({ sessionId, prompt, settings, instructions, historyText }) {
+  async complete({ sessionId, prompt, settings, instructions, historyText, historySummary }) {
     let id = sessionId; let session = id ? await this.sessions.get(id) : null;
     if (!session || session.connectionId !== this.connection.id) {
-      id = await this.sessions.create(this.connection.id, instructions);
+      id = await this.sessions.create(this.connection.id, instructions, historySummary);
       session = await this.sessions.get(id);
     }
     if (this.active.has(id)) throw new Error('这个会话仍在回复或整理中');
