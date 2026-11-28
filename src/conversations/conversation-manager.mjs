@@ -127,7 +127,7 @@ export class ConversationManager {
       stickerInstructions: this.stickerService?.instructions(stickerCandidates) ?? '' });
     const engine = connection ? await this.engines.forConnection(connection) : this.engines.get(settings.engine);
     try {
-      let result = await engine.complete({ sessionId, prompt, settings, instructions, requestKey: key });
+      let result = await engine.complete({ sessionId, prompt, historyText: text, settings, instructions, requestKey: key });
       if (tools.length) result = await this.#completeToolCalls(result, runtime.bot, tools, engine, { settings, instructions, requestKey: key });
       const stickerResult = this.stickerService?.extract(result.text, stickerCandidates) ?? { text: result.text, sticker: null };
       result = { ...result, text: stickerResult.text, sticker: stickerResult.sticker };

@@ -1,4 +1,5 @@
 import { vertexCapabilities, vertexModelTarget } from './vertex-models.mjs';
+import { prepareContext, contextOverflow } from './context-window.mjs';
 
 const TIMEOUT_MS = 5 * 60_000;
 
@@ -32,21 +33,52 @@ export class HttpChatEngine {
       supportsManualModel: false, source, liveError, catalogNote };
   }
 
-  async complete({ sessionId, prompt, settings, instructions }) {
+  async complete({ sessionId, prompt, settings, instructions, historyText }) {
     let id = sessionId; let session = id ? await this.sessions.get(id) : null;
     if (!session || session.connectionId !== this.connection.id) {
       id = await this.sessions.create(this.connection.id, instructions);
       session = await this.sessions.get(id);
     }
+    if (this.active.has(id)) throw new Error('这个会话仍在回复或整理中');
     const controller = new AbortController(); this.active.set(id, controller);
     try {
-      const text = await this.#request({ prompt, settings, session, signal: controller.signal });
-      await this.sessions.append(id, { role: 'user', content: prompt }, { role: 'assistant', content: text });
+      const prepare = (force) => this.#context(id, session, prompt, instructions, settings, controller.signal, force);
+      let requestSession = await prepare(false);
+      let text;
+      try { text = await this.#request({ prompt, settings, session: requestSession, signal: controller.signal }); }
+      catch (error) {
+        if (!contextOverflow(error) || !requestSession.messages.length) throw error;
+        session = await this.sessions.get(id);
+        requestSession = await prepare(true);
+        text = await this.#request({ prompt, settings, session: requestSession, signal: controller.signal });
+      }
+      await this.sessions.append(id, { role: 'user', content: prompt, ...(historyText !== undefined ? { historyText } : {}) },
+        { role: 'assistant', content: text });
       return { text, sessionId: id, usage: null };
     } finally { this.active.delete(id); }
   }
 
-  async compact() { return { ok: false, reason: 'handoff-required' }; }
+  async compact(id, settings) {
+    const session = await this.sessions.get(id);
+    if (!session) return { ok: false, reason: 'no-session' };
+    if (this.active.has(id)) throw new Error('这个会话仍在回复或整理中');
+    const controller = new AbortController();
+    this.active.set(id, controller);
+    try {
+      await this.#context(id, session, '', session.instructions, settings, controller.signal, true);
+      return { ok: true };
+    } finally { this.active.delete(id); }
+  }
+
+  #context(id, session, prompt, instructions, settings, signal, force) {
+    return prepareContext({
+      session, prompt, instructions: instructions ?? session.instructions, options: this.connection.options, force,
+      checkpoint: (value) => this.sessions.checkpoint(id, value),
+      summarize: ({ prompt, instructions }) => this.#request({
+        prompt, settings, session: { instructions, messages: [] }, signal,
+      }),
+    });
+  }
   async stop(sessionId) {
     const controller = this.active.get(sessionId) ?? [...this.active.values()][0];
     if (!controller) return { ok: false, reason: 'idle' };
