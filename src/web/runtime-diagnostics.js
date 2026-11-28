@@ -93,11 +93,16 @@ function usageDashboard(lastChat, accountUsage) {
     section.append(grid);
   }
 
-  const turnTokens = totalTokens(lastChat?.lastUsage);
+  const recentUsage = lastChat?.lastUsage?.last ?? lastChat?.lastUsage;
+  const turnTokens = totalTokens(recentUsage);
   const kpis = [
     ['累计 Tokens', summary.lifetimeTokens],
     ['单日峰值', summary.peakDailyTokens],
-    ['最近一轮', turnTokens],
+    ['最近一次模型调用', turnTokens],
+    ['其中输入', recentUsage?.inputTokens ?? recentUsage?.input_tokens],
+    ['其中输出', recentUsage?.outputTokens ?? recentUsage?.output_tokens],
+    ['其中缓存输入', recentUsage?.cachedInputTokens],
+    ['其中思考输出', recentUsage?.reasoningOutputTokens],
     ['连续活跃', Number.isFinite(Number(summary.currentStreakDays)) ? `${summary.currentStreakDays} 天` : null],
   ].filter(([, value]) => value !== null && value !== undefined && value !== '');
   if (kpis.length) {
